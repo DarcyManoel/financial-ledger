@@ -270,21 +270,23 @@ h2, summary {
 	}
 
 	>article {
-		>strong {
-			display: block;
-			font-size: 2em;
-			font-weight: 500;
-			margin-bottom: 0.25em;
-		}
-
-		>details {
-			>input, >select {
-				margin-top: 0.5rem;
+		>div {
+			>strong {
+				display: block;
+				font-size: 2em;
+				font-weight: 500;
+				margin-bottom: 0.25em;
 			}
 
-			>p, >button {
-				font-size: 0.85em;
-				margin: 0.5rem 0 0;
+			>details {
+				>input, >select {
+					margin-top: 0.5rem;
+				}
+
+				>p, >button {
+					font-size: 0.85em;
+					margin: 0.5rem 0 0;
+				}
 			}
 		}
 	}
@@ -541,7 +543,7 @@ button.tool#edit-button {
 }
 
 /* Section heading hover, the same rules as the life events heading on the other site */
-#accounts>article>h2 {
+#accounts>article>div>h2 {
 	display: flex;
 	font-size: 1em;
 	letter-spacing: normal;
@@ -576,12 +578,12 @@ button.tool#edit-button {
 	}
 }
 
-body:not(.editing) #accounts>article>h2>button.heading {
+body:not(.editing) #accounts>article>div>h2>button.heading {
 	cursor: default;
 	pointer-events: none;
 }
 
-body.editing #accounts>article:hover>h2>button.heading>.action {
+body.editing #accounts>article:hover>div>h2>button.heading>.action {
 	opacity: 1;
 	pointer-events: auto;
 }
@@ -637,7 +639,7 @@ ul>li.event {
 }
 
 @media (hover: none) {
-	body.editing #accounts>article>h2>button.heading>.action, ul>li.event>button.content>small>.edit {
+	body.editing #accounts>article>div>h2>button.heading>.action, ul>li.event>button.content>small>.edit {
 		opacity: 1;
 		pointer-events: auto;
 	}
@@ -648,4 +650,171 @@ ul>li>button.row.gap {
 	color: var(--textMuted);
 	display: block;
 	text-align: center;
+}
+
+#total {
+	&[hidden] {
+		display: none;
+	}
+
+	>.header {
+		align-items: center;
+		display: flex;
+		justify-content: space-between;
+	}
+
+	>strong {
+		display: block;
+		font-size: 2em;
+		font-weight: 500;
+	}
+
+	>small {
+		color: var(--textMuted);
+		font-size: 0.8em;
+	}
+
+	>.graph {
+		height: 8em;
+		margin: 0.5em 0;
+	}
+}
+
+#accounts>article {
+	display: flex;
+	gap: 1em;
+
+	>.trend {
+		align-items: flex-end;
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: 0.5em;
+		min-width: 0;
+
+		>.sparkline {
+			align-self: stretch;
+			flex: 1;
+			min-height: 2.5em;
+		}
+	}
+}
+
+.graph, .sparkline {
+	>svg {
+		display: block;
+		height: 100%;
+		overflow: visible;
+		width: 100%;
+
+		>.line {
+			fill: none;
+			stroke: var(--blue);
+			stroke-width: 1.5;
+			vector-effect: non-scaling-stroke;
+		}
+
+		>.area {
+			fill: rgb(100 150 220 / 0.18);
+		}
+	}
+}
+
+/* The same switch as Significant and All on the other site */
+.filter {
+	background: rgb(var(--controlRgb) / 0.3);
+	border-radius: 0.75em;
+	display: flex;
+	font-size: 0.8em;
+	padding: 0.15em;
+	user-select: none;
+
+	>button.option, >button.option:hover, >button.option:focus-visible {
+		background: none;
+		border-radius: 0.6em;
+		color: var(--textMuted);
+		outline: none;
+		padding: 0 0.75em;
+	}
+
+	>button.option:hover, >button.option:focus-visible {
+		color: var(--text);
+	}
+
+	>button.option.selected {
+		background: rgb(var(--surfaceRgb));
+		color: var(--text);
+	}
+}
+
+.graph, .sparkline {
+	position: relative;
+	touch-action: pan-y;
+
+	>.marker, >.readout {
+		opacity: 0;
+		pointer-events: none;
+		position: absolute;
+		transition: opacity 0.15s;
+	}
+
+	>.marker {
+		background: var(--textMuted);
+		height: 100%;
+		top: 0;
+		width: 1px;
+	}
+
+	>.readout {
+		background: rgb(var(--surfaceRgb) / 0.95);
+		border-radius: 0.75em;
+		bottom: 100%;
+		font-size: 0.8em;
+		outline: 1px solid var(--hairline);
+		padding: 0.2em 0.6em;
+		white-space: nowrap;
+		z-index: 3;
+	}
+
+	&:hover>.marker, &:hover>.readout {
+		opacity: 1;
+	}
+}
+
+/* Sparklines run the full width behind the label and balance, and hovering the text swaps which one is in front */
+#accounts>article {
+	min-height: 10em;
+	position: relative;
+
+	>div:not(.trend) {
+		align-self: flex-start;
+		opacity: 0.6;
+		position: relative;
+		z-index: 2;
+
+		&:hover, &:focus-within {
+			opacity: 1;
+		}
+	}
+
+	>.trend {
+		>.filter {
+			position: absolute;
+			right: 1.25em;
+			top: 1.25em;
+			z-index: 2;
+		}
+
+		>.sparkline {
+			bottom: 1.25em;
+			left: 1.25em;
+			position: absolute;
+			right: 1.25em;
+			top: 3.5em;
+		}
+	}
+
+	&:has(>div:not(.trend):hover)>.trend>.sparkline {
+		opacity: 0.35;
+	}
 }

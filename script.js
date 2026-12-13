@@ -151,6 +151,159 @@ let formatMoney = cents => (cents / 100).toLocaleString(`en-AU`, {
 })
 
 
+let rangeKey = `ledgerRange`
+let yearDays = 365
+
+
+// Works backwards from today's balance, keeping the balance at the end of each day with activity
+let calculateHistory = (transactions, calibration) => {
+	let balanceCents = calculateBalance(transactions, calibration)
+	let points = []
+
+	for (let transaction of transactions) {
+		if (points[points.length - 1]?.date !== transaction.date) {
+			points.push({
+				date: transaction.date,
+				balanceCents,
+			})
+		}
+
+		balanceCents -= transaction.amountCents
+	}
+
+	return points.reverse()
+}
+
+
+// The total only starts once every account has history, so a missing account never looks like a jump
+let combineHistories = histories => {
+	if (!histories.length) return []
+
+	let startDate = histories.map(points => points[0].date).sort().pop()
+	let dates = [...new Set(histories.flatMap(points => points.map(point => point.date)))]
+
+	return dates.filter(date => date >= startDate).sort().map(date => ({
+		date,
+		balanceCents: histories.reduce((total, points) => total + points.findLast(point => point.date <= date).balanceCents, 0),
+	}))
+}
+
+
+// The balance carried into the last year becomes the first point of that view
+let limitRange = (points, allTime) => {
+	if (allTime || !points.length) return points
+
+	let startDate = shiftDate(points[points.length - 1].date, -yearDays)
+	let before = points.findLast(point => point.date < startDate)
+	let recent = points.filter(point => point.date >= startDate)
+
+	return before ? [{
+		date: startDate,
+		balanceCents: before.balanceCents,
+	}, ...recent] : recent
+}
+
+
+// Follows the pointer, showing the balance held on the day under it
+let addReadout = (graph, points) => {
+	let marker = createElement(`div`, ``, `marker`)
+	let readout = createElement(`div`, ``, `readout`)
+	let first = Date.parse(points[0].date)
+	let span = Date.parse(points[points.length - 1].date) - first
+
+	let showReadout = event => {
+		let bounds = graph.getBoundingClientRect()
+		let fraction = Math.min(Math.max((event.clientX - bounds.left) / bounds.width, 0), 1)
+		let date = shiftDate(points[0].date, Math.round(fraction * span / 86400000))
+		let point = points.findLast(candidate => candidate.date <= date)
+		let position = (Date.parse(date) - first) / span * 100
+
+		marker.style.left = `${position}%`
+		readout.style.left = `${position}%`
+
+		// Slides the label across as the pointer moves, so it never leaves the graph
+		readout.style.translate = `-${position}% 0`
+		readout.textContent = `${formatDay(date)} \u00b7 ${formatMoney(point.balanceCents)}`
+	}
+
+	graph.addEventListener(`pointermove`, showReadout)
+	graph.addEventListener(`pointerdown`, showReadout)
+	graph.append(marker, readout)
+}
+
+
+// A stepped line, as a balance holds until the next transaction
+let createGraph = (points, className) => {
+	let graph = createElement(`div`, ``, className)
+
+	if (points.length < 2) return graph
+
+	let values = points.map(point => point.balanceCents)
+	let lowest = Math.min(...values)
+	let spread = Math.max(...values) - lowest || 1
+	let first = Date.parse(points[0].date)
+	let span = Date.parse(points[points.length - 1].date) - first
+	let path = points.map((point, index) => {
+		let x = ((Date.parse(point.date) - first) / span * 100).toFixed(2)
+		let y = (38 - (point.balanceCents - lowest) / spread * 36).toFixed(2)
+
+		return index ? `H${x}V${y}` : `M${x} ${y}`
+	}).join(``)
+
+	graph.innerHTML = `<svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path class="area" d="${path}V40H0Z"/><path class="line" d="${path}"/></svg>`
+	addReadout(graph, points)
+
+	return graph
+}
+
+
+let isAllTime = () => localStorage.getItem(rangeKey) === `all`
+
+
+// Every switch sets the same choice, so all graphs change together
+let createRangeSwitch = () => {
+	let group = createElement(`div`, ``, `filter`)
+
+	for (let [value, label] of [[`year`, `Year`], [`all`, `All time`]]) {
+		let selected = (value === `all`) === isAllTime()
+		let option = createButton(label, () => {
+			localStorage.setItem(rangeKey, value)
+			render()
+		})
+
+		option.className = selected ? `option selected` : `option`
+		group.append(option)
+	}
+
+	return group
+}
+
+
+let renderTotal = (accounts, transactions) => {
+	let island = document.getElementById(`total`)
+	let calibrated = accounts.filter(account => state.calibrations[account])
+	let histories = calibrated.map(account => calculateHistory(transactions.filter(transaction => transaction.account === account), state.calibrations[account]))
+	let points = limitRange(combineHistories(histories), isAllTime())
+	let header = createElement(`div`, ``, `header`)
+
+	island.hidden = !accounts.length
+	header.append(createElement(`h2`, `Total`), createRangeSwitch())
+
+	if (!points.length) return island.replaceChildren(header, createElement(`small`, `Set a balance to see the graph`))
+
+	let values = points.map(point => point.balanceCents)
+	let missing = accounts.filter(account => !calibrated.includes(account))
+	let caption = createElement(`small`, `${formatDay(points[0].date)} to ${formatDay(points[points.length - 1].date)}, low ${formatMoney(Math.min(...values))}, high ${formatMoney(Math.max(...values))}${missing.length ? `. Not included: ${missing.join(`, `)}` : ``}`)
+
+	island.replaceChildren(
+		header,
+		createElement(`strong`, formatMoney(values[values.length - 1])),
+		createGraph(points, `graph`),
+		caption,
+	)
+}
+
+
 let createElement = (tag, text = ``, className = ``) => {
 	let element = document.createElement(tag)
 	element.textContent = text
@@ -249,7 +402,15 @@ let renderAccount = (account, transactions) => {
 	headingButton.append(createElement(`span`, `+ edit`, `action`))
 
 	heading.append(headingButton)
-	card.append(heading, createElement(`strong`, balance))
+	let summary = createElement(`div`)
+	summary.append(heading, createElement(`strong`, balance))
+	card.append(summary)
+
+	if (calibration) {
+		let trend = createElement(`div`, ``, `trend`)
+		trend.append(createRangeSwitch(), createGraph(limitRange(calculateHistory(transactions, calibration), isAllTime()), `sparkline`))
+		card.append(trend)
+	}
 
 	return card
 }
@@ -443,6 +604,7 @@ let render = () => {
 
 	document.getElementById(`accounts`).replaceChildren(...accounts.map(account => renderAccount(account, transactions.filter(transaction => transaction.account === account))))
 	document.getElementById(`totals`).textContent = transactions.length ? `All imports: ${formatMoney(sum(transaction => transaction.amountCents > 0))} in, ${formatMoney(-sum(transaction => transaction.amountCents < 0))} out` : `Import a CSV from your bank to start.`
+	renderTotal(accounts, transactions)
 	renderList(transactions, accounts)
 	document.getElementById(`receipts`).replaceChildren(...[...state.receipts].reverse().map(renderReceipt))
 }
