@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Ledger</title>
+	<script>
+		(() => {
+			let theme = null
+
+			try {
+				theme = localStorage.getItem(`ledgerTheme`)
+			} catch {}
+
+			if (theme != `dark` && theme != `light`) {
+				theme = window.matchMedia && window.matchMedia(`(prefers-color-scheme: dark)`).matches ? `dark` : `light`
+			}
+
+			document.documentElement.dataset.theme = theme
+		})()
+	</script>
+	<link rel="stylesheet" href="style.css">
+</head>
+<body>
+	<script>
+		// Set before anything draws, so edit mode doesn't animate in after a reload
+		try {
+			document.body.classList.toggle(`editing`, localStorage.getItem(`ledgerEditing`) === `true`)
+		} catch {}
+	</script>
+	<header>
+		<h1>Ledger</h1>
+		<div id="search-group">
+			<button class="tool" id="add-button"><span class="pill"><span class="label">Add transactions</span><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span></span></button>
+			<input id="search" type="search" placeholder="Search..." aria-label="Search transactions" autocomplete="off">
+			<button class="tool" id="edit-button" aria-pressed="false"><span class="pill"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></span><span class="label" id="edit-label">Edit</span></span></button>
+		</div>
+		<nav>
+			<button class="tool" id="import-button"><span class="pill"><span class="label">Import</span><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg></span></span></button>
+			<button class="tool" id="export-button"><span class="pill"><span class="label">Export</span><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4"/><path d="M7.5 8.5L12 4l4.5 4.5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg></span></span></button>
+			<button class="tool" id="theme-button"><span class="pill"><span class="label" id="theme-label">Dark Mode</span><span class="icon"><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg></span></span></button>
+			<div id="export-note"></div>
+		</nav>
+		<input id="add-input" type="file" accept=".csv" hidden>
+		<input id="backup-input" type="file" accept=".json" hidden>
+	</header>
+	<p id="message" role="status"></p>
+	<main>
+		<div class="column">
+			<section id="accounts"></section>
+			<section class="island">
+				<h2>Import receipts</h2>
+				<ul id="receipts"></ul>
+			</section>
+		</div>
+		<div class="column">
+			<section class="island">
+				<h2>Transactions</h2>
+				<p id="totals"></p>
+				<ul id="transactions"></ul>
+			</section>
+		</div>
+	</main>
+	<dialog id="balance-dialog"></dialog>
+	<dialog id="import-dialog">
+		<h2>Import backup</h2>
+		<p>Merge adds the imports you don't already have. Replace discards everything here.</p>
+		<div class="buttons">
+			<button id="cancel-button">Cancel</button>
+			<button id="export-first-button">Export first</button>
+			<button id="merge-button">Merge file</button>
+			<button id="replace-button">Replace with file</button>
+		</div>
+	</dialog>
+	<dialog id="transaction-dialog"></dialog>
+	<script src="script.js"></script>
+</body>
+</html>
