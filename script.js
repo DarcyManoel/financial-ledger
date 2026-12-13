@@ -8,7 +8,14 @@ let loadState = () => JSON.parse(localStorage.getItem(storageKey)) || {
 
 let state = loadState()
 
-let saveState = () => localStorage.setItem(storageKey, JSON.stringify(state))
+// A failed save is reported, as otherwise the change just seems to do nothing
+let saveState = () => {
+	try {
+		localStorage.setItem(storageKey, JSON.stringify(state))
+	} catch (error) {
+		alert(`Couldn't save: ${error.name}. The browser's storage for this page may be full.`)
+	}
+}
 
 
 // Handles quoted fields, doubled quotes and commas or line breaks inside quotes
