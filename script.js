@@ -127,7 +127,8 @@ let makeCalibration = (transactions, anchorId, amountCents) => {
 		amountCents,
 		anchorDate: transactions[anchorIndex].date,
 		earliestDate: transactions[transactions.length - 1].date,
-		includedIds: included.map(transaction => transaction.id),
+		// Only recent ones can ever be mistaken for new, so older ids aren't stored
+		includedIds: included.filter(transaction => transaction.date >= shiftDate(transactions[anchorIndex].date, -lateWindowDays)).map(transaction => transaction.id),
 	}
 }
 
