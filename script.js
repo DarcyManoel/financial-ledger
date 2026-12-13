@@ -257,6 +257,15 @@ let createGraph = (points, className) => {
 }
 
 
+// A panel graph, which opens the full history when clicked
+let createOpeningGraph = (points, className, title, history) => {
+	let graph = createGraph(points, className)
+	graph.addEventListener(`click`, () => openHistory(title, history))
+
+	return graph
+}
+
+
 let isAllTime = () => localStorage.getItem(rangeKey) === `all`
 
 
@@ -285,6 +294,7 @@ let renderTotal = (accounts, transactions) => {
 	let histories = calibrated.map(account => calculateHistory(transactions.filter(transaction => transaction.account === account), state.calibrations[account]))
 	let points = limitRange(combineHistories(histories), isAllTime())
 	let header = createElement(`div`, ``, `header`)
+	let history = combineHistories(histories)
 
 	island.hidden = !accounts.length
 	header.append(createElement(`h2`, `Total`), createRangeSwitch())
@@ -298,9 +308,177 @@ let renderTotal = (accounts, transactions) => {
 	island.replaceChildren(
 		header,
 		createElement(`strong`, formatMoney(values[values.length - 1])),
-		createGraph(points, `graph`),
+		createOpeningGraph(points, `graph`, `Total`, history),
 		caption,
 	)
+}
+
+
+let dayMs = 86400000
+let zoomDurationMs = 500
+let minimumViewDays = 7
+
+let toDay = date => Date.parse(date) / dayMs
+
+
+// The points inside the window, with the balance held at each edge added so the line fills it
+let sliceHistory = (points, startDay, endDay) => {
+	let startDate = shiftDate(`1970-01-01`, startDay)
+	let endDate = shiftDate(`1970-01-01`, endDay)
+	let balanceAt = date => (points.findLast(point => point.date <= date) || points[0]).balanceCents
+
+	return [
+		{
+			date: startDate,
+			balanceCents: balanceAt(startDate),
+		},
+		...points.filter(point => point.date > startDate && point.date < endDate),
+		{
+			date: endDate,
+			balanceCents: balanceAt(endDate),
+		},
+	]
+}
+
+
+// Keeps the window inside the history and no narrower than a week
+let clampView = (startDay, lengthDays, firstDay, lastDay) => {
+	let length = Math.min(Math.max(lengthDays, minimumViewDays), lastDay - firstDay)
+	let start = Math.min(Math.max(startDay, firstDay), lastDay - length)
+
+	return {
+		start,
+		length,
+	}
+}
+
+
+let openHistory = (title, points) => {
+	if (points.length < 2) return
+
+	let dialog = document.getElementById(`history-dialog`)
+	let stage = createElement(`div`, ``, `stage`)
+	let range = createElement(`small`)
+	let ticks = createElement(`div`, ``, `ticks`)
+	let buttons = createElement(`div`, ``, `buttons`)
+	let firstDay = toDay(points[0].date)
+	let lastDay = toDay(points[points.length - 1].date)
+	let view
+	let pointers = new Map()
+	let target
+	let frame
+
+	// Dragging, scrolling or pinching takes over from a running transition
+	let stopTransition = () => {
+		cancelAnimationFrame(frame)
+		target = undefined
+	}
+
+	let showView = (startDay, lengthDays) => {
+		view = clampView(startDay, lengthDays, firstDay, lastDay)
+
+		let visible = sliceHistory(points, Math.round(view.start), Math.round(view.start + view.length))
+		let values = visible.map(point => point.balanceCents)
+
+		range.textContent = `${formatDay(visible[0].date)} to ${formatDay(visible[visible.length - 1].date)}, low ${formatMoney(Math.min(...values))}, high ${formatMoney(Math.max(...values))}`
+		stage.replaceChildren(createGraph(visible, `graph`))
+		ticks.replaceChildren(...[0, 1, 2, 3, 4].map(index => createElement(`small`, formatDay(shiftDate(`1970-01-01`, Math.round(view.start + view.length * index / 4))))))
+	}
+
+	// Zooms around a point, given as a fraction of the width, so what's under the pointer stays put
+	let zoom = (factor, fraction) => {
+		let length = Math.min(Math.max(view.length * factor, minimumViewDays), lastDay - firstDay)
+
+		showView(view.start + (view.length - length) * fraction, length)
+	}
+
+	let getFraction = clientX => {
+		let bounds = stage.getBoundingClientRect()
+
+		return (clientX - bounds.left) / bounds.width
+	}
+
+	stage.addEventListener(`wheel`, event => {
+		event.preventDefault()
+		stopTransition()
+
+		// Sideways scrolls through time, up and down zooms
+		if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) showView(view.start + event.deltaX / stage.clientWidth * view.length, view.length)
+		else zoom(Math.exp(event.deltaY * 0.004), getFraction(event.clientX))
+	}, {
+		passive: false,
+	})
+
+	stage.addEventListener(`pointerdown`, event => {
+		stopTransition()
+		stage.setPointerCapture(event.pointerId)
+		pointers.set(event.pointerId, event.clientX)
+	})
+
+	// One pointer drags, two pinch
+	stage.addEventListener(`pointermove`, event => {
+		if (!pointers.has(event.pointerId)) return
+
+		let previous = [...pointers.values()]
+		let moved = event.clientX - pointers.get(event.pointerId)
+		pointers.set(event.pointerId, event.clientX)
+		let current = [...pointers.values()]
+
+		if (current.length === 1) return showView(view.start - moved / stage.clientWidth * view.length, view.length)
+
+		let gap = Math.abs(current[0] - current[1])
+
+		if (gap) zoom(Math.abs(previous[0] - previous[1]) / gap, getFraction((current[0] + current[1]) / 2))
+	})
+
+	for (let type of [`pointerup`, `pointercancel`]) {
+		stage.addEventListener(type, event => pointers.delete(event.pointerId))
+	}
+
+	let glideTo = (startDay, lengthDays) => {
+		let from = view
+		let startTime = performance.now()
+
+		cancelAnimationFrame(frame)
+		target = clampView(startDay, lengthDays, firstDay, lastDay)
+
+		let step = time => {
+			let progress = Math.min(Math.max((time - startTime) / zoomDurationMs, 0), 1)
+			let eased = progress * progress * (3 - 2 * progress)
+
+			// Length changes by ratio, so zooming looks equally fast at every scale
+			let length = from.length * (target.length / from.length) ** eased
+			let share = target.length === from.length ? eased : (length - from.length) / (target.length - from.length)
+
+			showView(from.start + (target.start - from.start) * share, length)
+
+			if (progress < 1) frame = requestAnimationFrame(step)
+			else target = undefined
+		}
+
+		frame = requestAnimationFrame(step)
+	}
+
+	// Repeated presses build on where the view is heading, not where it has got to
+	let glideZoom = factor => {
+		let goal = target || view
+		let length = Math.min(Math.max(goal.length * factor, minimumViewDays), lastDay - firstDay)
+
+		glideTo(goal.start + (goal.length - length) / 2, length)
+	}
+
+	buttons.append(
+		createButton(`Zoom out`, () => glideZoom(2)),
+		createButton(`Zoom in`, () => glideZoom(0.5)),
+		createButton(`Year`, () => glideTo(lastDay - yearDays, yearDays)),
+		createButton(`All time`, () => glideTo(firstDay, lastDay - firstDay)),
+		createButton(`Close`, () => dialog.close()),
+	)
+	dialog.replaceChildren(createElement(`h2`, `${title} history`), range, stage, ticks, buttons)
+	dialog.showModal()
+
+	if (isAllTime()) showView(firstDay, lastDay - firstDay)
+	else showView(lastDay - yearDays, yearDays)
 }
 
 
@@ -413,7 +591,7 @@ let renderAccount = (account, transactions) => {
 
 	if (calibration) {
 		let trend = createElement(`div`, ``, `trend`)
-		trend.append(createRangeSwitch(), createGraph(limitRange(calculateHistory(transactions, calibration), isAllTime()), `sparkline`))
+		trend.append(createRangeSwitch(), createOpeningGraph(limitRange(calculateHistory(transactions, calibration), isAllTime()), `sparkline`, account, calculateHistory(transactions, calibration)))
 		card.append(trend)
 	}
 
@@ -766,6 +944,11 @@ document.getElementById(`edit-button`).addEventListener(`click`, () => {
 
 	localStorage.setItem(editingKey, editing)
 	applyEditing(editing)
+})
+
+
+document.getElementById(`history-dialog`).addEventListener(`click`, event => {
+	if (event.target === event.currentTarget) event.currentTarget.close()
 })
 
 

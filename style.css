@@ -829,3 +829,45 @@ body.editing #accounts>article>div:not(.trend) {
 	cursor: pointer;
 }
 
+#total>.graph, #accounts>article>.trend>.sparkline {
+	cursor: zoom-in;
+}
+
+#history-dialog {
+	max-width: none;
+	width: calc(100vw - 2em);
+
+	>small {
+		color: var(--textMuted);
+	}
+
+	>.stage {
+		cursor: grab;
+		margin-top: 3em;
+		touch-action: none;
+		user-select: none;
+
+		&:active {
+			cursor: grabbing;
+		}
+
+		>.graph {
+			height: 55dvh;
+			touch-action: none;
+		}
+	}
+
+	>.ticks {
+		color: var(--textMuted);
+		display: flex;
+		justify-content: space-between;
+		margin: 0.5em 0 1em;
+	}
+}
+
+/* Nothing shows until the pointer has moved over a freshly drawn graph */
+.graph, .sparkline {
+	>.marker:not([style]), >.readout:empty {
+		display: none;
+	}
+}
