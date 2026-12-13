@@ -397,13 +397,18 @@ let renderAccount = (account, transactions) => {
 	let card = createElement(`article`)
 	let balance = calibration ? formatMoney(calculateBalance(transactions, calibration)) : `Not set`
 	let heading = createElement(`h2`)
-	let headingButton = createButton(account, () => openBalance(account, transactions))
+	let headingButton = createElement(`button`, account)
 	headingButton.className = `heading`
 	headingButton.append(createElement(`span`, `+ edit`, `action`))
 
 	heading.append(headingButton)
 	let summary = createElement(`div`)
 	summary.append(heading, createElement(`strong`, balance))
+
+	// The label and balance both open the editor, and clicks on the label button arrive here too
+	summary.addEventListener(`click`, () => {
+		if (document.body.classList.contains(`editing`)) openBalance(account, transactions)
+	})
 	card.append(summary)
 
 	if (calibration) {

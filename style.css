@@ -818,3 +818,14 @@ ul>li>button.row.gap {
 		opacity: 0.35;
 	}
 }
+
+/* No text cursor on the card headings, and a pointer once they can be clicked */
+#accounts>article>div:not(.trend) {
+	cursor: default;
+	user-select: none;
+}
+
+body.editing #accounts>article>div:not(.trend) {
+	cursor: pointer;
+}
+
