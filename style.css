@@ -1162,3 +1162,15 @@ button#totals {
 		color: var(--text);
 	}
 }
+
+/* Nothing selects by accident, apart from fields and the details worth copying */
+/* Set on every element, so nothing depends on the setting being passed down into pop-ups */
+*, *::before, *::after {
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+input, textarea, #transaction-dialog>dl>dd:not(.tags), #transaction-dialog>strong, #transaction-dialog>h2 {
+	-webkit-user-select: text;
+	user-select: text;
+}
