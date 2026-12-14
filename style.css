@@ -1019,3 +1019,70 @@ button#totals {
 		text-decoration: underline;
 	}
 }
+
+#tag-dialog>dl>small.switch[hidden] {
+	display: none;
+}
+
+/* A compact dropdown with its own arrow, as the browser's one gets clipped */
+#tag-dialog>dl {
+	>dt>select {
+		appearance: none;
+		background-color: rgb(var(--controlRgb) / 0.3);
+		background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+		background-position: calc(100% - 0.95em) 50%, calc(100% - 0.65em) 50%;
+		background-repeat: no-repeat;
+		background-size: 0.3em 0.3em;
+		border-radius: 0.75em;
+		font-size: 1em;
+		line-height: 1.4;
+		padding: 0.15em 2em 0.15em 0.75em;
+	}
+
+	>small {
+		margin: 0;
+	}
+
+	>small + small {
+		margin-top: 0.35em;
+	}
+}
+
+#tag-dialog>dl>ul.left-out {
+	color: var(--textMuted);
+	font-size: 0.8em;
+	margin: 0.25em 0 0;
+	max-height: 8em;
+	overflow-y: auto;
+
+	&[hidden] {
+		display: none;
+	}
+
+	>li {
+		display: flex;
+		gap: 1em;
+		justify-content: space-between;
+
+		>span:first-child {
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+	}
+}
+
+/* The amount sits under the date and name, so a long name can't squash it */
+#tag-dialog>dl>ul.left-out>li {
+	flex-direction: column;
+	gap: 0;
+	margin-bottom: 0.35em;
+
+	>span {
+		white-space: nowrap;
+	}
+
+	>span:last-child {
+		color: var(--text);
+	}
+}

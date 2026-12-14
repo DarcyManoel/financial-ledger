@@ -374,6 +374,7 @@ let renderTotal = (accounts, transactions) => {
 let dayMs = 86400000
 let periodKey = `ledgerPeriod`
 let minimumBreakDays = 183
+let minimumOutlierCount = 5
 let typicalGapMultiple = 4
 let periodLengthDays = {
 	day: 1,
@@ -895,6 +896,27 @@ let findRunStart = dates => {
 }
 
 
+// Spending far above the rest: past the usual outlier line and at least double the upper quartile. Needs enough to judge
+let findLargePurchases = counted => {
+	let outgoing = counted.filter(transaction => transaction.amountCents < 0)
+	let amounts = outgoing.map(transaction => -transaction.amountCents).sort((first, second) => first - second)
+
+	if (amounts.length < minimumOutlierCount) return new Set()
+
+	let quartile = share => {
+		let position = (amounts.length - 1) * share
+		let lower = amounts[Math.floor(position)]
+
+		return lower + (amounts[Math.ceil(position)] - lower) * (position % 1)
+	}
+
+	let upper = quartile(0.75)
+	let limit = upper + (upper - quartile(0.25)) * 1.5
+
+	return new Set(outgoing.filter(transaction => -transaction.amountCents > limit && -transaction.amountCents >= upper * 2).map(transaction => transaction.id))
+}
+
+
 let summariseSelection = (selected, transactions, accounts) => {
 	let counted = selected.filter(transaction => !isInternal(transaction, accounts))
 	let totalCents = counted.reduce((total, transaction) => total + transaction.amountCents, 0)
@@ -902,21 +924,40 @@ let summariseSelection = (selected, transactions, accounts) => {
 	// Counted from the first match to the latest thing imported, so quiet stretches since it started count too
 	let latestDate = transactions.map(transaction => transaction.date).sort().pop()
 
-	let measureFrom = startDate => ({
-		sinceDate: startDate,
-		spanDays: startDate ? toDay(latestDate) - toDay(startDate) + 1 : 1,
-		periodTotalCents: counted.filter(transaction => transaction.date >= startDate).reduce((total, transaction) => total + transaction.amountCents, 0),
-	})
+	let large = findLargePurchases(counted)
+	let addUp = list => list.reduce((total, transaction) => total + transaction.amountCents, 0)
 
-	let everything = measureFrom(counted.map(transaction => transaction.date).sort()[0])
-	let recent = measureFrom(findRunStart(counted.map(transaction => transaction.date)))
+	// Left-out purchases don't set the start date either, so each choice finds its own
+	let measure = (list, findStart) => {
+		let sinceDate = findStart(list.map(transaction => transaction.date))
+
+		return {
+			sinceDate,
+			spanDays: sinceDate ? toDay(latestDate) - toDay(sinceDate) + 1 : 1,
+			periodTotalCents: addUp(list.filter(transaction => transaction.date >= sinceDate)),
+		}
+	}
+
+	let measureBoth = findStart => {
+		let usual = measure(counted.filter(transaction => !large.has(transaction.id)), findStart)
+		let full = measure(counted, findStart)
+
+		return {
+			...usual,
+			full,
+			largePurchases: counted.filter(transaction => large.has(transaction.id) && transaction.date >= full.sinceDate),
+		}
+	}
+
+	let everything = measureBoth(dates => [...dates].sort()[0])
+	let recent = measureBoth(findRunStart)
 
 	return {
 		count: counted.length,
 		totalCents,
 		averageCents: counted.length ? Math.round(totalCents / counted.length) : 0,
 		...recent,
-		everything: recent.sinceDate === everything.sinceDate ? undefined : everything,
+		everything: recent.sinceDate === everything.sinceDate && recent.full.sinceDate === everything.full.sinceDate ? undefined : everything,
 	}
 }
 
@@ -948,22 +989,43 @@ let openSummary = (title, summary, tag) => {
 
 	let sinceLine = createElement(`small`)
 	let includeEarlier = false
+	let largeLine = createElement(`small`, ``, `switch`)
+	let includeLarge = false
+	let largeList = createElement(`ul`, ``, `left-out`)
 
 	let showPeriod = () => {
 		let measured = includeEarlier ? summary.everything : summary
 
-		periodValue.textContent = formatSigned(calculatePerPeriod(measured.periodTotalCents, measured.spanDays, periodLengthDays[periodSelect.value]))
+		let shown = includeLarge ? measured.full : measured
+
+		periodValue.textContent = formatSigned(calculatePerPeriod(shown.periodTotalCents, shown.spanDays, periodLengthDays[periodSelect.value]))
 
 		if (!measured.sinceDate) return
 
+		let count = measured.largePurchases.length
+
+		largeLine.hidden = !count
+		largeLine.textContent = `${count} unusually large ${count === 1 ? `purchase` : `purchases`} ${includeLarge ? `included` : `left out`}`
+		largeList.hidden = !count
+		largeList.replaceChildren(...measured.largePurchases.map(transaction => {
+			let item = createElement(`li`)
+			item.append(
+				createElement(`span`, `${formatDay(transaction.date)}, ${transaction.details}`),
+				createElement(`span`, formatSigned(transaction.amountCents)),
+			)
+
+			return item
+		}))
+
 		let note = summary.everything ? (includeEarlier ? `, all matches included` : `, earlier matches left out`) : ``
-		sinceLine.textContent = `since ${formatDay(measured.sinceDate)}${note}`
+		sinceLine.textContent = `since ${formatDay(shown.sinceDate)}${note}`
 	}
 
-	periodSelect.value = periodLengthDays[localStorage.getItem(periodKey)] ? localStorage.getItem(periodKey) : `month`
+	periodSelect.value = getPeriod()
 	periodSelect.addEventListener(`change`, () => {
 		localStorage.setItem(periodKey, periodSelect.value)
 		showPeriod()
+		render()
 	})
 	showPeriod()
 	periodLabel.append(periodSelect)
@@ -996,6 +1058,19 @@ let openSummary = (title, summary, tag) => {
 	}
 
 	if (summary.sinceDate) list.append(sinceLine)
+
+	let switchLarge = () => {
+		includeLarge = !includeLarge
+		showPeriod()
+	}
+
+	largeLine.tabIndex = 0
+	largeLine.addEventListener(`click`, switchLarge)
+	largeLine.addEventListener(`keydown`, event => {
+		if (event.key === `Enter`) switchLarge()
+	})
+
+	if (summary.sinceDate) list.append(largeLine, largeList)
 
 	buttons.append(createButton(`Close`, () => dialog.close()))
 
@@ -1032,6 +1107,9 @@ let openSearchSummary = () => {
 	openSummary(query || `All imports`, summariseSelection(matched, transactions, [...new Set(transactions.map(transaction => transaction.account))]))
 }
 
+
+// One period choice, shared by the ranking and the pop-ups
+let getPeriod = () => periodLengthDays[localStorage.getItem(periodKey)] ? localStorage.getItem(periodKey) : `month`
 
 let openTransaction = (transaction, internal) => {
 	let dialog = document.getElementById(`transaction-dialog`)
