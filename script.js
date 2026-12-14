@@ -171,22 +171,40 @@ let calculateHistory = (transactions, calibration) => {
 		balanceCents -= transaction.amountCents
 	}
 
-	return points.reverse()
+	points.reverse()
+
+	// What the account held before its first transaction
+	if (points.length) points[0].openingCents = balanceCents
+
+	return points
 }
 
 
-// The total only starts once every account has history, so a missing account never looks like a jump
+// An account keeps its opening balance until its first transaction, so the total can start with the earliest account
+let balanceOn = (points, date) => points.findLast(point => point.date <= date)?.balanceCents ?? points[0].openingCents
+
+
 let combineHistories = histories => {
 	if (!histories.length) return []
 
-	let startDate = histories.map(points => points[0].date).sort().pop()
-	let dates = [...new Set(histories.flatMap(points => points.map(point => point.date)))]
-
-	return dates.filter(date => date >= startDate).sort().map(date => ({
+	let dates = [...new Set(histories.flatMap(points => points.map(point => point.date)))].sort()
+	let combined = dates.map(date => ({
 		date,
-		balanceCents: histories.reduce((total, points) => total + points.findLast(point => point.date <= date).balanceCents, 0),
+		balanceCents: histories.reduce((total, points) => total + balanceOn(points, date), 0),
 	}))
+
+	combined[0].openingCents = histories.reduce((total, points) => total + points[0].openingCents, 0)
+
+	return combined
 }
+
+
+// Starts a later account on the same day as the total, flat at its opening balance
+let extendHistory = (points, startDate) => points[0].date > startDate ? [{
+	date: startDate,
+	balanceCents: points[0].openingCents,
+	openingCents: points[0].openingCents,
+}, ...points] : points
 
 
 // The balance carried into the last year becomes the first point of that view
@@ -233,14 +251,14 @@ let addReadout = (graph, points) => {
 
 
 // A stepped line, as a balance holds until the next transaction
-let createGraph = (points, className) => {
+let createGraph = (points, className, scaleValues) => {
 	let graph = createElement(`div`, ``, className)
 
 	if (points.length < 2) return graph
 
 	let values = points.map(point => point.balanceCents)
-	let lowest = Math.min(...values)
-	let spread = Math.max(...values) - lowest || 1
+	let lowest = Math.min(...scaleValues || values)
+	let spread = Math.max(...scaleValues || values) - lowest || 1
 	let first = Date.parse(points[0].date)
 	let span = Date.parse(points[points.length - 1].date) - first
 	let path = points.map((point, index) => {
@@ -363,6 +381,8 @@ let openHistory = (title, points) => {
 	let buttons = createElement(`div`, ``, `buttons`)
 	let firstDay = toDay(points[0].date)
 	let lastDay = toDay(points[points.length - 1].date)
+	let header = createElement(`div`, ``, `header`)
+	let switcher = createElement(`div`, ``, `filter`)
 	let view
 	let pointers = new Map()
 	let target
@@ -467,6 +487,60 @@ let openHistory = (title, points) => {
 		glideTo(goal.start + (goal.length - length) / 2, length)
 	}
 
+	// Every account with a balance set, plus the total
+	let transactions = buildTransactions(state.receipts)
+	let accounts = [...new Set(transactions.map(transaction => transaction.account))]
+		.filter(account => state.calibrations[account])
+		.sort()
+		.map(account => ({
+			name: account,
+			points: calculateHistory(transactions.filter(transaction => transaction.account === account), state.calibrations[account]),
+		}))
+	let series = [
+		{
+			name: `Total`,
+			points: combineHistories(accounts.map(account => account.points)),
+		},
+		...accounts,
+	].filter(entry => entry.points.length > 1)
+
+	if (series[0]?.name === `Total`) {
+		let startDate = series[0].points[0].date
+
+		series = series.map(entry => ({
+			name: entry.name,
+			points: extendHistory(entry.points, startDate),
+		}))
+	}
+
+	// Switching keeps the same dates on screen, or stays on all time if that was showing
+	let showSeries = entry => {
+		let wasEverything = view && view.length >= lastDay - firstDay
+
+		stopTransition()
+		points = entry.points
+		firstDay = toDay(points[0].date)
+		lastDay = toDay(points[points.length - 1].date)
+		title = entry.name
+
+		switcher.replaceChildren(...series.map(other => {
+			let option = createButton(other.name, () => showSeries(other))
+			option.className = other.name === title ? `option selected` : `option`
+
+			return option
+		}))
+
+		if (!view) return
+		if (wasEverything) showView(firstDay, lastDay - firstDay)
+		else showView(view.start, view.length)
+	}
+
+	showSeries({
+		name: title,
+		points,
+	})
+	header.append(createElement(`h2`, `Balance history`), switcher)
+
 	buttons.append(
 		createButton(`Zoom out`, () => glideZoom(2)),
 		createButton(`Zoom in`, () => glideZoom(0.5)),
@@ -474,7 +548,7 @@ let openHistory = (title, points) => {
 		createButton(`All time`, () => glideTo(firstDay, lastDay - firstDay)),
 		createButton(`Close`, () => dialog.close()),
 	)
-	dialog.replaceChildren(createElement(`h2`, `${title} history`), range, stage, ticks, buttons)
+	dialog.replaceChildren(header, range, stage, ticks, buttons)
 	dialog.showModal()
 
 	if (isAllTime()) showView(firstDay, lastDay - firstDay)

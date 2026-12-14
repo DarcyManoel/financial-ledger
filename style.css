@@ -871,3 +871,14 @@ body.editing #accounts>article>div:not(.trend) {
 		display: none;
 	}
 }
+#history-dialog>.header {
+	align-items: center;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 1em;
+	margin-bottom: 0.5em;
+
+	>h2 {
+		margin: 0;
+	}
+}
