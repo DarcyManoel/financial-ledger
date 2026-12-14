@@ -222,6 +222,20 @@ let limitRange = (points, allTime) => {
 }
 
 
+// The days with a transaction matching the search, for one account or for all of them on the total
+let findMatchDates = name => {
+	let query = document.getElementById(`search`).value?.trim()
+
+	if (!query) return []
+
+	let dates = buildTransactions(state.receipts)
+		.filter(transaction => (name === `Total` || transaction.account === name) && matchesSearch(transaction, query))
+		.map(transaction => transaction.date)
+
+	return [...new Set(dates)]
+}
+
+
 // Follows the pointer, showing the balance held on the day under it
 let addReadout = (graph, points) => {
 	let marker = createElement(`div`, ``, `marker`)
@@ -251,7 +265,7 @@ let addReadout = (graph, points) => {
 
 
 // A stepped line, as a balance holds until the next transaction
-let createGraph = (points, className, scaleValues) => {
+let createGraph = (points, className, scaleValues, highlightDates = []) => {
 	let graph = createElement(`div`, ``, className)
 
 	if (points.length < 2) return graph
@@ -268,7 +282,32 @@ let createGraph = (points, className, scaleValues) => {
 		return index ? `H${x}V${y}` : `M${x} ${y}`
 	}).join(``)
 
-	graph.innerHTML = `<svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path class="area" d="${path}V40H0Z"/><path class="line" d="${path}"/></svg>`
+	// Each matching day gets a yellow stripe up to the balance, then a faded one on to the top
+	let stripes = [...highlightDates]
+		.filter(date => date >= points[0].date && date <= points[points.length - 1].date)
+		.map(date => {
+			let point = points.findLast(candidate => candidate.date <= date)
+			let x = ((Date.parse(date) - first) / span * 100).toFixed(2)
+			let y = (38 - (point.balanceCents - lowest) / spread * 36).toFixed(2)
+
+			return `<path class="match" d="M${x} 40V${y}"/>`
+		})
+		.join(``)
+
+	graph.innerHTML = `<svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path class="area" d="${path}V40H0Z"/>${stripes}<path class="line" d="${path}"/></svg>`
+
+	// The part above the line is a plain element per day, so each can fade out over its own height
+	for (let date of highlightDates) {
+		if (date < points[0].date || date > points[points.length - 1].date) continue
+
+		let point = points.findLast(candidate => candidate.date <= date)
+		let fade = createElement(`div`, ``, `fade`)
+
+		fade.style.left = `${(Date.parse(date) - first) / span * 100}%`
+		fade.style.height = `${(38 - (point.balanceCents - lowest) / spread * 36) / 40 * 100}%`
+		graph.append(fade)
+	}
+
 	addReadout(graph, points)
 
 	return graph
@@ -277,7 +316,7 @@ let createGraph = (points, className, scaleValues) => {
 
 // A panel graph, which opens the full history when clicked
 let createOpeningGraph = (points, className, title, history) => {
-	let graph = createGraph(points, className)
+	let graph = createGraph(points, className, undefined, findMatchDates(title))
 	graph.addEventListener(`click`, () => openHistory(title, history))
 
 	return graph
@@ -530,7 +569,7 @@ let openHistory = (title, points) => {
 		// Every account shares one height scale for the dates on screen, so switching doesn't rescale
 		let scaleValues = series.flatMap(entry => sliceHistory(entry.points, Math.round(view.start), Math.round(view.start + view.length)).map(point => point.balanceCents))
 
-		stage.replaceChildren(createGraph(visible, `graph`, scaleValues), ...flags)
+		stage.replaceChildren(createGraph(visible, `graph`, scaleValues, findMatchDates(title)), ...flags)
 		arrangeFlags(stage)
 		ticks.replaceChildren(...[0, 1, 2, 3, 4].map(index => createElement(`small`, formatDay(shiftDate(`1970-01-01`, Math.round(view.start + view.length * index / 4))))))
 	}
@@ -1139,10 +1178,8 @@ handleClick(`export-button`, exportData)
 showExportNote()
 
 document.getElementById(`search`).addEventListener(`input`, () => {
-	let transactions = buildTransactions(state.receipts)
-
 	revealedRuns.clear()
-	renderList(transactions, [...new Set(transactions.map(transaction => transaction.account))])
+	render()
 })
 
 
