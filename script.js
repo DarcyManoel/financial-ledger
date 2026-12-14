@@ -387,6 +387,7 @@ let dayMs = 86400000
 let periodKey = `ledgerPeriod`
 let minimumBreakDays = 183
 let minimumOutlierCount = 5
+let aboutUsualShare = 0.05
 let typicalGapMultiple = 4
 let periodLengthDays = {
 	day: 1,
@@ -1220,6 +1221,51 @@ let renderSpending = (transactions, accounts) => {
 }
 
 
+// How a transaction sits against the middle amount for one tag, in the same direction and the current run only
+let compareWithUsual = (transaction, tag, transactions, accounts) => {
+	let alike = transactions.filter(other => getTags(other).includes(tag) && !isInternal(other, accounts) && Math.sign(other.amountCents) === Math.sign(transaction.amountCents))
+	let runStart = findRunStart(alike.map(other => other.date))
+	let amounts = alike
+		.filter(other => other.date >= runStart)
+		.map(other => Math.abs(other.amountCents))
+		.sort((first, second) => first - second)
+
+	if (amounts.length < minimumOutlierCount) return
+
+	let middle = (amounts.length - 1) / 2
+	let usualCents = Math.round((amounts[Math.floor(middle)] + amounts[Math.ceil(middle)]) / 2)
+
+	if (!usualCents) return
+
+	let differenceCents = Math.abs(transaction.amountCents) - usualCents
+	let share = differenceCents / usualCents
+	let aboutUsual = Math.abs(share) <= aboutUsualShare
+
+	// Spending more is bad and receiving more is good
+	let good = transaction.amountCents > 0 ? differenceCents > 0 : differenceCents < 0
+
+	return {
+		text: aboutUsual ? `About your usual ${tag} (usually ${formatMoney(usualCents)})` : `${formatMoney(Math.abs(differenceCents))} (${Math.round(Math.abs(share) * 100)}%) ${differenceCents > 0 ? `above` : `below`} your usual ${tag} (usually ${formatMoney(usualCents)})`,
+		tone: aboutUsual ? `` : good ? `good` : `bad`,
+	}
+}
+
+
+// One line for each starred tag with enough history to have a usual amount
+let createComparisons = transaction => {
+	let transactions = buildTransactions(state.receipts)
+	let accounts = [...new Set(transactions.map(other => other.account))]
+
+	if (isInternal(transaction, accounts)) return []
+
+	return getTags(transaction)
+		.filter(tag => !(state.insignificant || []).includes(tag))
+		.map(tag => compareWithUsual(transaction, tag, transactions, accounts))
+		.filter(Boolean)
+		.map(comparison => createElement(`p`, comparison.text, `comparison ${comparison.tone}`))
+}
+
+
 let openTransaction = (transaction, internal) => {
 	let dialog = document.getElementById(`transaction-dialog`)
 	let list = createElement(`dl`)
@@ -1255,6 +1301,7 @@ let openTransaction = (transaction, internal) => {
 	dialog.replaceChildren(
 		createElement(`h2`, transaction.details),
 		createElement(`strong`, formatMoney(transaction.amountCents)),
+		...createComparisons(transaction),
 		list,
 		createButton(`Close`, () => dialog.close()),
 	)

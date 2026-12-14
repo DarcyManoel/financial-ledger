@@ -1174,3 +1174,17 @@ input, textarea, #transaction-dialog>dl>dd:not(.tags), #transaction-dialog>stron
 	-webkit-user-select: text;
 	user-select: text;
 }
+
+#transaction-dialog>p.comparison {
+	color: var(--textMuted);
+	font-size: 0.85em;
+	margin: 0.25em 0 0;
+
+	&.good {
+		color: #3f9d6a;
+	}
+
+	&.bad {
+		color: #d9615a;
+	}
+}
