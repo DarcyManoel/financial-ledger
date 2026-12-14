@@ -224,7 +224,8 @@ let limitRange = (points, allTime) => {
 
 // The days with a transaction matching the search, for one account or for all of them on the total
 let findMatchDates = name => {
-	let query = document.getElementById(`search`).value?.trim()
+	// A tag under the pointer takes the place of the search until it moves away
+	let query = hoveredTag ? `tag:${hoveredTag}` : document.getElementById(`search`).value?.trim()
 
 	if (!query) return []
 
@@ -307,6 +308,17 @@ let createGraph = (points, className, scaleValues, highlightDates = []) => {
 		fade.style.height = `${(38 - (point.balanceCents - lowest) / spread * 36) / 40 * 100}%`
 		graph.append(fade)
 	}
+
+	// Dashed lines where the hovered figure starts and ends. An end on the graph's right edge needs no line
+	hoveredBounds.forEach((date, index) => {
+		let isEnd = index === 1
+
+		if (date < points[0].date || date > points[points.length - 1].date || (isEnd && date === points[points.length - 1].date)) return
+
+		let bound = createElement(`div`, ``, `bound`)
+		bound.style.left = `${(Date.parse(date) - first) / span * 100}%`
+		graph.append(bound)
+	})
 
 	addReadout(graph, points)
 
@@ -1111,6 +1123,103 @@ let openSearchSummary = () => {
 // One period choice, shared by the ranking and the pop-ups
 let getPeriod = () => periodLengthDays[localStorage.getItem(periodKey)] ? localStorage.getItem(periodKey) : `month`
 
+
+// Every tag that costs money, dearest first
+let rankSpending = (transactions, accounts, periodDays) => {
+	let tags = [...new Set(transactions.flatMap(getTags))]
+	let entries = tags.map(tag => ({
+		name: tag,
+		tag,
+		summary: summariseTag(tag, transactions, accounts),
+	}))
+
+	return entries
+		.map(entry => ({
+			...entry,
+			periodCents: entry.summary.count ? calculatePerPeriod(entry.summary.periodTotalCents, entry.summary.spanDays, periodDays) : 0,
+		}))
+		.filter(entry => entry.periodCents < 0)
+		.sort((first, second) => first.periodCents - second.periodCents)
+}
+
+
+let hoveredTag = ``
+let hoveredBounds = []
+
+
+// Only the graphs are redrawn, so the row under the pointer stays where it is
+let highlightTag = (tag, bounds = []) => {
+	if (tag === hoveredTag) return
+
+	hoveredTag = tag
+	hoveredBounds = bounds
+
+	let transactions = buildTransactions(state.receipts)
+	let accounts = [...new Set(transactions.map(transaction => transaction.account))].sort()
+
+	document.getElementById(`accounts`).replaceChildren(...accounts.map(account => renderAccount(account, transactions.filter(transaction => transaction.account === account))))
+	renderTotal(accounts, transactions)
+}
+
+
+let renderSpending = (transactions, accounts) => {
+	let period = getPeriod()
+	let ranked = rankSpending(transactions, accounts, periodLengthDays[period])
+	let editing = document.body.classList.contains(`editing`)
+	let insignificant = state.insignificant || []
+
+	// Edit mode lists every tag so it can be starred, view mode only the significant ones
+	let entries = editing ? ranked : ranked.filter(entry => !insignificant.includes(entry.tag))
+	let largestCents = entries[0]?.periodCents
+
+	document.getElementById(`spending`).hidden = !ranked.length
+	document.getElementById(`period-switch`).replaceChildren(...Object.keys(periodLengthDays).map(name => {
+		let option = createButton(name, () => {
+			localStorage.setItem(periodKey, name)
+			render()
+		})
+		option.className = name === period ? `option selected` : `option`
+
+		return option
+	}))
+	document.getElementById(`tag-ranking`).replaceChildren(...entries.map(entry => {
+		let item = createElement(`li`)
+		let button = createButton(``, () => {
+			highlightTag(``)
+			openTag(entry.tag)
+		})
+
+		// Touch has no hover, and a tap would leave the stripes behind
+		button.addEventListener(`pointerenter`, event => {
+			if (event.pointerType === `mouse`) highlightTag(entry.tag, [entry.summary.sinceDate, transactions.map(transaction => transaction.date).sort().pop()])
+		})
+		button.addEventListener(`pointerleave`, () => highlightTag(``))
+		let bar = createElement(`i`, ``, `share`)
+
+		button.className = `row rank`
+		button.title = `since ${formatDay(entry.summary.sinceDate)}`
+		bar.style.width = `${entry.periodCents / largestCents * 100}%`
+		button.append(bar, createElement(`span`, entry.name), createElement(`span`, formatSigned(entry.periodCents)))
+		if (editing) {
+			let significant = !insignificant.includes(entry.tag)
+			let star = createButton(`\u2605`, () => {
+				state.insignificant = significant ? [...insignificant, entry.tag] : insignificant.filter(tag => tag !== entry.tag)
+				commit()
+			})
+
+			star.className = significant ? `star significant` : `star`
+			star.title = significant ? `Significant` : `Not significant`
+			star.setAttribute(`aria-pressed`, significant)
+			item.append(star)
+		}
+
+		item.append(button)
+
+		return item
+	}))
+}
+
+
 let openTransaction = (transaction, internal) => {
 	let dialog = document.getElementById(`transaction-dialog`)
 	let list = createElement(`dl`)
@@ -1335,6 +1444,7 @@ let render = () => {
 	let accounts = [...new Set(transactions.map(transaction => transaction.account))].sort()
 	document.getElementById(`accounts`).replaceChildren(...accounts.map(account => renderAccount(account, transactions.filter(transaction => transaction.account === account))))
 	renderTotal(accounts, transactions)
+	renderSpending(transactions, accounts)
 	renderList(transactions, accounts)
 	document.getElementById(`receipts`).replaceChildren(...[...state.receipts].reverse().map(renderReceipt))
 }
@@ -1396,6 +1506,7 @@ let restoreBackup = (text, mode) => {
 		state.receipts.push(...restored.receipts.filter(receipt => !present.has(identify(receipt))))
 		let markerIds = new Set((state.markers || []).map(marker => marker.id))
 		state.markers = [...state.markers || [], ...(restored.markers || []).filter(marker => !markerIds.has(marker.id))]
+		state.insignificant = [...new Set([...state.insignificant || [], ...restored.insignificant || []])]
 		state.calibrations = {
 			...restored.calibrations,
 			...state.calibrations,
@@ -1491,6 +1602,7 @@ document.getElementById(`edit-button`).addEventListener(`click`, () => {
 
 	localStorage.setItem(editingKey, editing)
 	applyEditing(editing)
+	render()
 })
 
 
