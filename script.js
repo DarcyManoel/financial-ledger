@@ -371,6 +371,115 @@ let clampView = (startDay, lengthDays, firstDay, lastDay) => {
 }
 
 
+// A turning point added by hand, shared by every history graph
+let openMarker = (marker, redraw) => {
+	let dialog = document.getElementById(`marker-dialog`)
+	let isNew = !marker.id
+	let nameInput = createElement(`input`)
+	let descriptionInput = createElement(`textarea`)
+	let dateInput = createElement(`input`)
+	let buttons = createElement(`div`, ``, `buttons`)
+
+	let finish = markers => {
+		state.markers = markers
+		saveState()
+		dialog.close()
+		redraw()
+	}
+
+	let others = () => (state.markers || []).filter(other => other.id !== marker.id)
+
+	nameInput.placeholder = `Name`
+	nameInput.value = marker.name || ``
+	descriptionInput.placeholder = `Description`
+	descriptionInput.rows = 4
+	descriptionInput.value = marker.description || ``
+	dateInput.type = `date`
+	dateInput.value = marker.date
+
+	if (!isNew) {
+		let deleteButton = createButton(`Delete`, () => {
+			if (confirm(`Delete this marker?`)) finish(others())
+		})
+
+		deleteButton.className = `delete`
+		buttons.append(deleteButton)
+	}
+
+	buttons.append(
+		createButton(`Cancel`, () => dialog.close()),
+		createButton(`Save`, () => {
+			if (!nameInput.value.trim()) return nameInput.placeholder = `Give the marker a name`
+			if (!dateInput.value) return dateInput.focus()
+
+			finish([...others(), {
+				id: marker.id || `${Date.now()}`,
+				date: dateInput.value,
+				name: nameInput.value.trim(),
+				description: descriptionInput.value.trim(),
+			}])
+		}),
+	)
+	dialog.replaceChildren(createElement(`h2`, isNew ? `New marker` : `Marker`), nameInput, descriptionInput, dateInput, buttons)
+	dialog.showModal()
+}
+
+
+let flagRowHeight = 26
+let flagGap = 6
+
+
+// Gives each name the highest row where it doesn't touch another. When rows run out, the ones nearest the cursor win
+let arrangeFlags = (stage, cursorX) => {
+	let flags = [...stage.querySelectorAll(`.flag`)]
+	let rowCount = Math.max(Math.floor(stage.clientHeight / 2 / flagRowHeight), 1)
+
+	let place = ordered => {
+		let rows = []
+
+		return ordered.map(flag => {
+			let label = flag.firstChild
+			let width = label.offsetWidth
+			let share = Number(flag.dataset.share)
+			let left = share * (stage.clientWidth - width)
+			let row = 0
+
+			while (row < rowCount && rows[row]?.some(taken => left < taken.right + flagGap && left + width > taken.left - flagGap)) row++
+
+			if (row < rowCount) {
+				rows[row] = [...rows[row] || [], {
+					left,
+					right: left + width,
+				}]
+			}
+
+			return {
+				flag,
+				row,
+				offset: left - share * stage.clientWidth,
+			}
+		})
+	}
+
+	let placed = place(flags)
+
+	// Date order keeps everything still, so only reorder by the cursor when something can't fit
+	if (cursorX !== undefined && placed.some(item => item.row === rowCount)) {
+		let distance = flag => Math.abs(flag.dataset.share * stage.clientWidth - cursorX)
+
+		placed = place([...flags].sort((first, second) => distance(first) - distance(second)))
+	}
+
+	for (let {flag, row, offset} of placed) {
+		let faded = row === rowCount
+
+		flag.classList.toggle(`faded`, faded)
+		flag.style.setProperty(`--top`, `${(faded ? 0 : row) * flagRowHeight}px`)
+		flag.firstChild.style.marginLeft = `${offset}px`
+	}
+}
+
+
 let openHistory = (title, points) => {
 	if (points.length < 2) return
 
@@ -401,9 +510,35 @@ let openHistory = (title, points) => {
 		let values = visible.map(point => point.balanceCents)
 
 		range.textContent = `${formatDay(visible[0].date)} to ${formatDay(visible[visible.length - 1].date)}, low ${formatMoney(Math.min(...values))}, high ${formatMoney(Math.max(...values))}`
-		stage.replaceChildren(createGraph(visible, `graph`))
+		let shownStart = toDay(visible[0].date)
+		let shownDays = toDay(visible[visible.length - 1].date) - shownStart
+		let flags = (state.markers || [])
+			.filter(marker => toDay(marker.date) >= shownStart && toDay(marker.date) <= shownStart + shownDays)
+			.map(marker => {
+				let position = (toDay(marker.date) - shownStart) / shownDays * 100
+				let flag = createElement(`div`, ``, `flag`)
+				let label = createButton(marker.name, () => openMarker(marker, redraw))
+
+				flag.style.left = `${position}%`
+				flag.dataset.share = position / 100
+				label.title = `${formatDay(marker.date)} ${marker.description}`
+				flag.append(label)
+
+				return flag
+			})
+
+		// Every account shares one height scale for the dates on screen, so switching doesn't rescale
+		let scaleValues = series.flatMap(entry => sliceHistory(entry.points, Math.round(view.start), Math.round(view.start + view.length)).map(point => point.balanceCents))
+
+		stage.replaceChildren(createGraph(visible, `graph`, scaleValues), ...flags)
+		arrangeFlags(stage)
 		ticks.replaceChildren(...[0, 1, 2, 3, 4].map(index => createElement(`small`, formatDay(shiftDate(`1970-01-01`, Math.round(view.start + view.length * index / 4))))))
 	}
+
+	let redraw = () => showView(view.start, view.length)
+
+	// A press that hasn't travelled is a click, which adds a marker on that day
+	let press
 
 	// Zooms around a point, given as a fraction of the width, so what's under the pointer stays put
 	let zoom = (factor, fraction) => {
@@ -430,9 +565,18 @@ let openHistory = (title, points) => {
 	})
 
 	stage.addEventListener(`pointerdown`, event => {
+		// Markers handle their own clicks
+		if (event.target.closest(`.flag`)) return
+
 		stopTransition()
+		press = pointers.size ? undefined : event.clientX
 		stage.setPointerCapture(event.pointerId)
 		pointers.set(event.pointerId, event.clientX)
+	})
+
+	// Held still while the cursor is on a name, so it can't move away as it's being clicked
+	stage.addEventListener(`pointermove`, event => {
+		if (!pointers.size && !event.target.closest(`.flag`)) arrangeFlags(stage, event.clientX - stage.getBoundingClientRect().left)
 	})
 
 	// One pointer drags, two pinch
@@ -444,11 +588,22 @@ let openHistory = (title, points) => {
 		pointers.set(event.pointerId, event.clientX)
 		let current = [...pointers.values()]
 
+		if (press !== undefined && Math.abs(event.clientX - press) > 5) press = undefined
+
 		if (current.length === 1) return showView(view.start - moved / stage.clientWidth * view.length, view.length)
 
 		let gap = Math.abs(current[0] - current[1])
 
 		if (gap) zoom(Math.abs(previous[0] - previous[1]) / gap, getFraction((current[0] + current[1]) / 2))
+	})
+
+	stage.addEventListener(`pointerup`, event => {
+		if (press === undefined || !pointers.has(event.pointerId)) return
+
+		openMarker({
+			date: shiftDate(`1970-01-01`, Math.round(view.start + view.length * Math.min(Math.max(getFraction(event.clientX), 0), 1))),
+		}, redraw)
+		press = undefined
 	})
 
 	for (let type of [`pointerup`, `pointercancel`]) {
@@ -921,6 +1076,8 @@ let restoreBackup = (text, mode) => {
 		let present = new Set(state.receipts.map(identify))
 
 		state.receipts.push(...restored.receipts.filter(receipt => !present.has(identify(receipt))))
+		let markerIds = new Set((state.markers || []).map(marker => marker.id))
+		state.markers = [...state.markers || [], ...(restored.markers || []).filter(marker => !markerIds.has(marker.id))]
 		state.calibrations = {
 			...restored.calibrations,
 			...state.calibrations,
@@ -1022,6 +1179,11 @@ document.getElementById(`edit-button`).addEventListener(`click`, () => {
 
 
 document.getElementById(`history-dialog`).addEventListener(`click`, event => {
+	if (event.target === event.currentTarget) event.currentTarget.close()
+})
+
+
+document.getElementById(`marker-dialog`).addEventListener(`click`, event => {
 	if (event.target === event.currentTarget) event.currentTarget.close()
 })
 
