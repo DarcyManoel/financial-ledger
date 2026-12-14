@@ -959,6 +959,19 @@ let matchesSearch = (transaction, query) => {
 }
 
 
+// Money in and out for whatever the search matches, leaving out moves between your own accounts
+let describeTotals = (transactions, accounts, query) => {
+	if (!transactions.length) return `Import a CSV from your bank to start.`
+
+	let matched = transactions.filter(transaction => !query || matchesSearch(transaction, query))
+	let counted = matched.filter(transaction => !isInternal(transaction, accounts))
+	let sum = isWanted => counted.filter(isWanted).reduce((total, transaction) => total + transaction.amountCents, 0)
+	let label = query ? `${matched.length} ${matched.length === 1 ? `match` : `matches`}` : `All imports`
+
+	return `${label}: ${formatMoney(sum(transaction => transaction.amountCents > 0))} in, ${formatMoney(0 - sum(transaction => transaction.amountCents < 0))} out`
+}
+
+
 // Which runs of hidden transactions are open, remembered by the first id in each run
 let revealedRuns = new Set()
 
@@ -1005,17 +1018,14 @@ let renderList = (transactions, accounts) => {
 
 	closeRun()
 	document.getElementById(`transactions`).replaceChildren(...items)
+	document.getElementById(`totals`).textContent = describeTotals(transactions, accounts, query)
 }
 
 
 let render = () => {
 	let transactions = buildTransactions(state.receipts)
 	let accounts = [...new Set(transactions.map(transaction => transaction.account))].sort()
-	let counted = transactions.filter(transaction => !isInternal(transaction, accounts))
-	let sum = isWanted => counted.filter(isWanted).reduce((total, transaction) => total + transaction.amountCents, 0)
-
 	document.getElementById(`accounts`).replaceChildren(...accounts.map(account => renderAccount(account, transactions.filter(transaction => transaction.account === account))))
-	document.getElementById(`totals`).textContent = transactions.length ? `All imports: ${formatMoney(sum(transaction => transaction.amountCents > 0))} in, ${formatMoney(-sum(transaction => transaction.amountCents < 0))} out` : `Import a CSV from your bank to start.`
 	renderTotal(accounts, transactions)
 	renderList(transactions, accounts)
 	document.getElementById(`receipts`).replaceChildren(...[...state.receipts].reverse().map(renderReceipt))
