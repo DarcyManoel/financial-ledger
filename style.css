@@ -971,3 +971,51 @@ textarea {
 		vector-effect: non-scaling-stroke;
 	}
 }
+
+dialog>dl>dd.tags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4em;
+
+	>button.pill-tag {
+		border-radius: 1em;
+		font-size: 0.85em;
+		padding: 0.1em 0.8em;
+	}
+}
+
+#tag-dialog>dl {
+	>dd {
+		font-size: 1.3em;
+	}
+}
+
+button#totals {
+	background: none;
+	border-radius: 0.35em;
+	display: block;
+	margin-left: -0.35em;
+	outline: none;
+	padding: 0 0.35em;
+	text-align: left;
+
+	&:hover, &:focus-visible {
+		background: rgb(var(--controlRgb) / 0.3);
+	}
+}
+
+#tag-dialog>dl>small {
+	color: var(--textMuted);
+	display: block;
+	font-size: 0.8em;
+	margin-top: -0.4em;
+}
+
+#tag-dialog>dl>small.switch {
+	cursor: pointer;
+
+	&:hover, &:focus-visible {
+		color: var(--text);
+		text-decoration: underline;
+	}
+}

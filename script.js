@@ -372,6 +372,16 @@ let renderTotal = (accounts, transactions) => {
 
 
 let dayMs = 86400000
+let periodKey = `ledgerPeriod`
+let minimumBreakDays = 183
+let typicalGapMultiple = 4
+let periodLengthDays = {
+	day: 1,
+	week: 7,
+	month: 30.44,
+	year: 365.25,
+}
+let monthNames = [`january`, `february`, `march`, `april`, `may`, `june`, `july`, `august`, `september`, `october`, `november`, `december`]
 let zoomDurationMs = 500
 let minimumViewDays = 7
 
@@ -867,6 +877,162 @@ let renderAccount = (account, transactions) => {
 }
 
 
+// Spaces become hyphens so a tag is always a single search word
+let getTags = transaction => (transaction.tags || ``)
+	.split(`,`)
+	.map(tag => tag.trim().toLowerCase().replace(/\s+/g, `-`))
+	.filter(Boolean)
+
+
+// Where the latest run of activity begins. Only a gap that is both long and unusual for these matches ends a run
+let findRunStart = dates => {
+	let days = [...new Set(dates)].sort()
+	let gaps = days.slice(1).map((date, index) => toDay(date) - toDay(days[index]))
+	let typicalGap = [...gaps].sort((first, second) => first - second)[Math.floor((gaps.length - 1) / 2)]
+	let breakIndex = gaps.findLastIndex(gap => gap > minimumBreakDays && gap >= typicalGap * typicalGapMultiple)
+
+	return days[breakIndex + 1]
+}
+
+
+let summariseSelection = (selected, transactions, accounts) => {
+	let counted = selected.filter(transaction => !isInternal(transaction, accounts))
+	let totalCents = counted.reduce((total, transaction) => total + transaction.amountCents, 0)
+
+	// Counted from the first match to the latest thing imported, so quiet stretches since it started count too
+	let latestDate = transactions.map(transaction => transaction.date).sort().pop()
+
+	let measureFrom = startDate => ({
+		sinceDate: startDate,
+		spanDays: startDate ? toDay(latestDate) - toDay(startDate) + 1 : 1,
+		periodTotalCents: counted.filter(transaction => transaction.date >= startDate).reduce((total, transaction) => total + transaction.amountCents, 0),
+	})
+
+	let everything = measureFrom(counted.map(transaction => transaction.date).sort()[0])
+	let recent = measureFrom(findRunStart(counted.map(transaction => transaction.date)))
+
+	return {
+		count: counted.length,
+		totalCents,
+		averageCents: counted.length ? Math.round(totalCents / counted.length) : 0,
+		...recent,
+		everything: recent.sinceDate === everything.sinceDate ? undefined : everything,
+	}
+}
+
+
+// A history shorter than the chosen period counts as one whole period
+let calculatePerPeriod = (totalCents, spanDays, periodDays) => Math.round(totalCents / Math.max(spanDays / periodDays, 1))
+
+
+let formatSigned = cents => `${cents > 0 ? `+` : cents < 0 ? `-` : ``}${formatMoney(Math.abs(cents))}`
+
+
+let summariseTag = (tag, transactions, accounts) => summariseSelection(transactions.filter(transaction => getTags(transaction).includes(tag)), transactions, accounts)
+
+
+// Shared by tags and searches. Only a tag offers to search for itself
+let openSummary = (title, summary, tag) => {
+	let dialog = document.getElementById(`tag-dialog`)
+	let list = createElement(`dl`)
+	let buttons = createElement(`div`, ``, `buttons`)
+	let periodSelect = createElement(`select`)
+	let periodValue = createElement(`dd`)
+	let periodLabel = createElement(`dt`)
+
+	for (let period of Object.keys(periodLengthDays)) {
+		let option = createElement(`option`, `Per ${period}`)
+		option.value = period
+		periodSelect.append(option)
+	}
+
+	let sinceLine = createElement(`small`)
+	let includeEarlier = false
+
+	let showPeriod = () => {
+		let measured = includeEarlier ? summary.everything : summary
+
+		periodValue.textContent = formatSigned(calculatePerPeriod(measured.periodTotalCents, measured.spanDays, periodLengthDays[periodSelect.value]))
+
+		if (!measured.sinceDate) return
+
+		let note = summary.everything ? (includeEarlier ? `, all matches included` : `, earlier matches left out`) : ``
+		sinceLine.textContent = `since ${formatDay(measured.sinceDate)}${note}`
+	}
+
+	periodSelect.value = periodLengthDays[localStorage.getItem(periodKey)] ? localStorage.getItem(periodKey) : `month`
+	periodSelect.addEventListener(`change`, () => {
+		localStorage.setItem(periodKey, periodSelect.value)
+		showPeriod()
+	})
+	showPeriod()
+	periodLabel.append(periodSelect)
+
+	list.append(
+		createElement(`dt`, `Transactions`),
+		createElement(`dd`, `${summary.count}`),
+		createElement(`dt`, `Total`),
+		createElement(`dd`, formatSigned(summary.totalCents)),
+		createElement(`dt`, `Average transfer`),
+		createElement(`dd`, formatSigned(summary.averageCents)),
+		periodLabel,
+		periodValue,
+	)
+
+	// The grey line is only clickable when a break means there is something to switch
+	if (summary.everything) {
+		sinceLine.className = `switch`
+		sinceLine.tabIndex = 0
+
+		let switchRange = () => {
+			includeEarlier = !includeEarlier
+			showPeriod()
+		}
+
+		sinceLine.addEventListener(`click`, switchRange)
+		sinceLine.addEventListener(`keydown`, event => {
+			if (event.key === `Enter`) switchRange()
+		})
+	}
+
+	if (summary.sinceDate) list.append(sinceLine)
+
+	buttons.append(createButton(`Close`, () => dialog.close()))
+
+	if (tag) {
+		buttons.append(createButton(`Search this tag`, () => {
+			dialog.close()
+			document.getElementById(`transaction-dialog`).close()
+			document.getElementById(`search`).value = `tag:${tag}`
+			revealedRuns.clear()
+			render()
+		}))
+	}
+
+	dialog.replaceChildren(createElement(`h2`, title), list, buttons)
+	dialog.showModal()
+}
+
+
+let openTag = tag => {
+	let transactions = buildTransactions(state.receipts)
+
+	openSummary(tag, summariseTag(tag, transactions, [...new Set(transactions.map(transaction => transaction.account))]), tag)
+}
+
+
+let openSearchSummary = () => {
+	let transactions = buildTransactions(state.receipts)
+	let query = document.getElementById(`search`).value.trim()
+
+	if (!transactions.length) return
+
+	let matched = transactions.filter(transaction => !query || matchesSearch(transaction, query))
+
+	openSummary(query || `All imports`, summariseSelection(matched, transactions, [...new Set(transactions.map(transaction => transaction.account))]))
+}
+
+
 let openTransaction = (transaction, internal) => {
 	let dialog = document.getElementById(`transaction-dialog`)
 	let list = createElement(`dl`)
@@ -882,7 +1048,21 @@ let openTransaction = (transaction, internal) => {
 	}
 
 	for (let [label, value] of Object.entries(fields)) {
-		if (value) list.append(createElement(`dt`, label), createElement(`dd`, value))
+		if (!value) continue
+
+		let detail = createElement(`dd`, label === `Tags` ? `` : value)
+
+		if (label === `Tags`) {
+			detail.className = `tags`
+			detail.append(...getTags(transaction).map(tag => {
+				let pill = createButton(tag, () => openTag(tag))
+				pill.className = `pill-tag`
+
+				return pill
+			}))
+		}
+
+		list.append(createElement(`dt`, label), detail)
 	}
 
 	dialog.replaceChildren(
@@ -994,7 +1174,18 @@ let matchesSearch = (transaction, query) => {
 		(transaction.amountCents / 100).toFixed(2),
 	].join(` `).toLowerCase()
 
-	return query.toLowerCase().split(/\s+/).every(word => text.includes(word))
+	// A word such as tag:fuel matches that exact tag, not any text containing it
+	// Month names and years look at the date only, so they don't match receipt numbers or shop names
+	return query.toLowerCase().split(/\s+/).every(word => {
+		if (word.startsWith(`tag:`)) return getTags(transaction).includes(word.slice(4))
+
+		let month = monthNames.findIndex(name => word === name || word === name.slice(0, 3))
+
+		if (month >= 0) return Number(transaction.date.slice(5, 7)) === month + 1
+		if (/^20\d\d$/.test(word)) return transaction.date.startsWith(word)
+
+		return text.includes(word)
+	})
 }
 
 
@@ -1233,6 +1424,14 @@ document.getElementById(`history-dialog`).addEventListener(`click`, event => {
 document.getElementById(`marker-dialog`).addEventListener(`click`, event => {
 	if (event.target === event.currentTarget) event.currentTarget.close()
 })
+
+
+document.getElementById(`tag-dialog`).addEventListener(`click`, event => {
+	if (event.target === event.currentTarget) event.currentTarget.close()
+})
+
+
+document.getElementById(`totals`).addEventListener(`click`, openSearchSummary)
 
 
 // A click on the dimmed area around the modal closes it
