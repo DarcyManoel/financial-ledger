@@ -1,20 +1,74 @@
 let storageKey = `ledger`
 let lateWindowDays = 5
 
-let loadState = () => JSON.parse(localStorage.getItem(storageKey)) || {
+let databaseName = `ledger`
+let storeName = `data`
+let stateRecord = `state`
+
+let createEmptyState = () => ({
 	receipts: [],
 	calibrations: {},
-}
+	overrides: {},
+})
 
-let state = loadState()
+let state = createEmptyState()
+let database
+
+// Stays false if loading fails, so an empty page can never overwrite saved data
+let canSave = false
+
+
+let openDatabase = () => new Promise((resolve, reject) => {
+	let request = indexedDB.open(databaseName, 1)
+
+	request.onupgradeneeded = () => request.result.createObjectStore(storeName)
+	request.onsuccess = () => resolve(request.result)
+	request.onerror = () => reject(request.error)
+})
+
+
+// Resolves once the transaction has finished, so a write is known to have landed
+let runTransaction = (mode, run) => new Promise((resolve, reject) => {
+	let transaction = database.transaction(storeName, mode)
+	let request = run(transaction.objectStore(storeName))
+
+	transaction.oncomplete = () => resolve(request.result)
+	transaction.onabort = () => reject(transaction.error)
+})
+
+
+let writeState = () => runTransaction(`readwrite`, store => store.put(state, stateRecord))
+
 
 // A failed save is reported, as otherwise the change just seems to do nothing
+let reportSaveFailure = error => alert(`Couldn't save: ${error?.name || `storage is unavailable`}. Export a backup before closing this page.`)
+
+
 let saveState = () => {
-	try {
-		localStorage.setItem(storageKey, JSON.stringify(state))
-	} catch (error) {
-		alert(`Couldn't save: ${error.name}. The browser's storage for this page may be full.`)
+	if (!canSave) return reportSaveFailure()
+
+	writeState().catch(reportSaveFailure)
+}
+
+
+// Data saved by earlier versions is moved across once, and only removed after the new copy is written
+let loadState = async () => {
+	database = await openDatabase()
+
+	let stored = await runTransaction(`readonly`, store => store.get(stateRecord))
+
+	if (stored) state = stored
+	else {
+		let legacy = localStorage.getItem(storageKey)
+
+		if (legacy) {
+			state = JSON.parse(legacy)
+			await writeState()
+		}
 	}
+
+	localStorage.removeItem(storageKey)
+	canSave = true
 }
 
 
@@ -1676,4 +1730,23 @@ document.getElementById(`transaction-dialog`).addEventListener(`click`, event =>
 	if (event.target === event.currentTarget) event.currentTarget.close()
 })
 
-render()
+// The page ignores clicks for the moment it takes to read the database
+let start = async () => {
+	document.body.inert = true
+
+	try {
+		await loadState()
+
+		// Asks the browser not to clear this data when space runs low
+		navigator.storage?.persist?.()
+	}
+	catch (error) {
+		showMessage(`Couldn't open your saved data (${error.name}). Nothing will be saved until a reload works.`)
+	}
+
+	document.body.inert = false
+	render()
+}
+
+
+start()
